@@ -26,7 +26,7 @@ final class Database
         $driver = $config->get('database.connection', 'mysql');
         $host = $config->get('database.host', '127.0.0.1');
         $port = $config->get('database.port', 3306);
-        $database = $config->get('database.database', 'talk_proposals-monolith');
+        $database = $config->get('database.database', 'talk_proposals_monolith');
         $username = $config->get('database.username', 'root');
         $password = $config->get('database.password', '');
 
