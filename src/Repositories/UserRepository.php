@@ -15,25 +15,16 @@ final class UserRepository
 
     public function findById(int $id): ?User
     {
-        $stmt = $this->db->query('SELECT * FROM users WHERE id = ?', [$id]);
-        $row = $stmt->fetch();
-        return $row ? User::fromArray($row) : null;
+        return User::findById($this->db, $id);
     }
 
     public function findByEmail(string $email): ?User
     {
-        $stmt = $this->db->query('SELECT * FROM users WHERE email = ?', [$email]);
-        $row = $stmt->fetch();
-        return $row ? User::fromArray($row) : null;
+        return User::findByEmail($this->db, $email);
     }
 
     public function create(array $data): User
     {
-        $this->db->query(
-            'INSERT INTO users (name, email, password, role, created_at, updated_at) 
-             VALUES (?, ?, ?, ?, NOW(), NOW())',
-            [$data['name'], $data['email'], $data['password'], $data['role']]
-        );
-        return $this->findById((int)$this->db->lastInsertId());
+        return User::create($this->db, $data);
     }
 }

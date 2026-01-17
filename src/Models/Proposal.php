@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Database\Database;
+
 final class Proposal
 {
     public int $id;
@@ -18,6 +20,128 @@ final class Proposal
     public array $tags = [];
     public ?float $avg_rating = null;
     public ?int $reviews_count = null;
+
+    public static function getTableName(): string
+    {
+        return 'proposals';
+    }
+
+    public static function findById(Database $db, int $id): ?self
+    {
+        $stmt = $db->query(
+            'SELECT p.*, u.id as user_id, u.name as user_name, u.email as user_email, u.role as user_role
+             FROM proposals p
+             LEFT JOIN users u ON p.user_id = u.id
+             WHERE p.id = ?',
+            [$id]
+        );
+        $row = $stmt->fetch();
+        if (!$row) {
+            return null;
+        }
+
+        $proposal = self::fromArray([
+            'id' => $row['id'],
+            'user_id' => $row['user_id'],
+            'title' => $row['title'],
+            'description' => $row['description'],
+            'file_path' => $row['file_path'] ?? null,
+            'status' => $row['status'],
+            'created_at' => $row['created_at'],
+            'updated_at' => $row['updated_at'],
+        ]);
+
+        if ($row['user_id'] ?? null) {
+            $proposal->user = User::fromArray([
+                'id' => $row['user_id'],
+                'name' => $row['user_name'],
+                'email' => $row['user_email'],
+                'role' => $row['user_role'],
+                'password' => '',
+                'created_at' => '',
+                'updated_at' => '',
+            ]);
+        }
+
+        // Load tags
+        $tagStmt = $db->query(
+            'SELECT t.* FROM tags t
+             INNER JOIN proposal_tag pt ON t.id = pt.tag_id
+             WHERE pt.proposal_id = ?',
+            [$id]
+        );
+        $tagRows = $tagStmt->fetchAll();
+        $proposal->tags = [];
+        foreach ($tagRows as $tagRow) {
+            $proposal->tags[] = Tag::fromArray($tagRow);
+        }
+
+        return $proposal;
+    }
+
+    public static function create(Database $db, array $data): self
+    {
+        $db->query(
+            'INSERT INTO proposals (user_id, title, description, file_path, status, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, NOW(), NOW())',
+            [$data['user_id'], $data['title'], $data['description'], $data['file_path'] ?? null, $data['status'] ?? 'pending']
+        );
+        return self::findById($db, (int)$db->lastInsertId());
+    }
+
+    public function update(Database $db, array $data): self
+    {
+        $updates = [];
+        $params = [];
+
+        if (isset($data['title'])) {
+            $updates[] = 'title = ?';
+            $params[] = $data['title'];
+        }
+        if (isset($data['description'])) {
+            $updates[] = 'description = ?';
+            $params[] = $data['description'];
+        }
+        if (isset($data['file_path'])) {
+            $updates[] = 'file_path = ?';
+            $params[] = $data['file_path'];
+        }
+        if (isset($data['status'])) {
+            $updates[] = 'status = ?';
+            $params[] = $data['status'];
+        }
+
+        if (!empty($updates)) {
+            $updates[] = 'updated_at = NOW()';
+            $params[] = $this->id;
+            $sql = 'UPDATE proposals SET ' . implode(', ', $updates) . ' WHERE id = ?';
+            $db->query($sql, $params);
+        }
+
+        if (isset($data['tags'])) {
+            self::syncTags($db, $this->id, $data['tags']);
+        }
+
+        return self::findById($db, $this->id);
+    }
+
+    public function delete(Database $db): void
+    {
+        $db->query('DELETE FROM proposals WHERE id = ?', [$this->id]);
+    }
+
+    public static function syncTags(Database $db, int $proposalId, array $tagNames): void
+    {
+        $db->query('DELETE FROM proposal_tag WHERE proposal_id = ?', [$proposalId]);
+
+        foreach ($tagNames as $tagName) {
+            $tag = Tag::firstOrCreate($db, (string)$tagName);
+            $db->query(
+                'INSERT IGNORE INTO proposal_tag (proposal_id, tag_id) VALUES (?, ?)',
+                [$proposalId, $tag->id]
+            );
+        }
+    }
 
     public function toArray(): array
     {

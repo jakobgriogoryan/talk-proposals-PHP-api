@@ -41,7 +41,14 @@ final class Request
         if ($this->isJson()) {
             return json_decode(file_get_contents('php://input'), true) ?? [];
         }
-        return array_merge($_GET, $_POST);
+        $data = array_merge($_GET, $_POST);
+        // Merge FILES into data for multipart/form-data
+        foreach ($_FILES as $key => $file) {
+            if (isset($file['tmp_name']) && is_uploaded_file($file['tmp_name'])) {
+                $data[$key] = $file;
+            }
+        }
+        return $data;
     }
 
     public function file(string $key): ?array

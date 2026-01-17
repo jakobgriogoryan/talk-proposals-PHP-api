@@ -121,7 +121,7 @@ final class Validator
 
     private function validateMimes(array $file, array $allowed): bool
     {
-        if (!isset($file['tmp_name']) || !is_file($file['tmp_name'])) {
+        if (!isset($file['tmp_name']) || !is_file($file['tmp_name']) || !is_uploaded_file($file['tmp_name'])) {
             return false;
         }
 
