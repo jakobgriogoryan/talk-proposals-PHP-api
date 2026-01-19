@@ -29,7 +29,8 @@ final class Proposal
     public static function findById(Database $db, int $id): ?self
     {
         $stmt = $db->query(
-            'SELECT p.*, u.id as user_id, u.name as user_name, u.email as user_email, u.role as user_role
+            'SELECT p.*, u.id as user_id, u.name as user_name, u.email as user_email, u.role as user_role,
+                    (SELECT COUNT(*) FROM reviews WHERE proposal_id = p.id) as reviews_count
              FROM proposals p
              LEFT JOIN users u ON p.user_id = u.id
              WHERE p.id = ?',
@@ -50,6 +51,11 @@ final class Proposal
             'created_at' => $row['created_at'],
             'updated_at' => $row['updated_at'],
         ]);
+        
+        // Set reviews_count if available
+        if (isset($row['reviews_count'])) {
+            $proposal->reviews_count = (int)$row['reviews_count'];
+        }
 
         if ($row['user_id'] ?? null) {
             $proposal->user = User::fromArray([
@@ -150,7 +156,8 @@ final class Proposal
             'user_id' => $this->user_id,
             'title' => $this->title,
             'description' => $this->description,
-            'file_path' => $this->file_path,
+            // Match Laravel's ProposalResource format: return download URL path instead of raw filename
+            'file_path' => $this->file_path ? '/proposals/' . $this->id . '/download' : null,
             'status' => $this->status,
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,

@@ -27,4 +27,22 @@ final class UserRepository
     {
         return User::create($this->db, $data);
     }
+
+    /**
+     * Find all users by role.
+     * 
+     * @return User[]
+     */
+    public function findByRole(string $role): array
+    {
+        $stmt = $this->db->query('SELECT * FROM users WHERE role = ?', [$role]);
+        $rows = $stmt->fetchAll();
+        
+        $users = [];
+        foreach ($rows as $row) {
+            $users[] = User::fromArray($row);
+        }
+        
+        return $users;
+    }
 }

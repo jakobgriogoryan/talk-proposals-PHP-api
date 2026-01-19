@@ -39,8 +39,21 @@ final class Validator
 
     private function validate(): void
     {
+        // First, validate non-nested fields
         foreach ($this->rules as $field => $rules) {
+            if (str_contains($field, '.*')) {
+                // Handle array wildcard validation later
+                continue;
+            }
+            
             $rules = is_string($rules) ? explode('|', $rules) : $rules;
+            $value = $this->data[$field] ?? null;
+            $isNullable = $this->hasRule($rules, 'nullable');
+            
+            // Skip validation if nullable and value is null, empty string, or empty array
+            if ($isNullable && ($value === null || $value === '' || (is_array($value) && empty($value)))) {
+                continue;
+            }
             
             foreach ($rules as $rule) {
                 if ($this->validateRule($field, $rule)) {
@@ -57,27 +70,114 @@ final class Validator
                 }
             }
         }
+        
+        // Then, validate array elements with wildcard rules (tags.*)
+        foreach ($this->rules as $field => $rules) {
+            if (!str_contains($field, '.*')) {
+                continue;
+            }
+            
+            // Extract parent field name (e.g., 'tags' from 'tags.*')
+            $parentField = substr($field, 0, strpos($field, '.'));
+            $parentValue = $this->data[$parentField] ?? null;
+            
+            // Skip if parent is nullable and not present/empty
+            if ($this->isParentNullable($field)) {
+                continue;
+            }
+            
+            // Only validate if parent is an array with items
+            if (!is_array($parentValue) || empty($parentValue)) {
+                continue;
+            }
+            
+            // Validate each array element
+            $wildcardRules = is_string($rules) ? explode('|', $rules) : $rules;
+            foreach ($parentValue as $index => $item) {
+                $itemField = $parentField . '.' . $index;
+                
+                foreach ($wildcardRules as $rule) {
+                    if ($this->validateRule($itemField, $rule, $item)) {
+                        continue;
+                    }
+                    
+                    if (!isset($this->errors[$field])) {
+                        $this->errors[$field] = [];
+                    }
+                    
+                    $message = $this->getMessage($field, $rule);
+                    if (!in_array($message, $this->errors[$field], true)) {
+                        $this->errors[$field][] = $message;
+                    }
+                }
+            }
+        }
     }
 
-    private function validateRule(string $field, string $rule): bool
+    private function hasRule(array $rules, string $ruleName): bool
     {
-        $value = $this->data[$field] ?? null;
+        foreach ($rules as $rule) {
+            $rule = is_string($rule) ? $rule : '';
+            if (str_starts_with($rule, $ruleName . ':') || $rule === $ruleName) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function isParentNullable(string $field): bool
+    {
+        if (!str_contains($field, '.')) {
+            return false;
+        }
+        
+        $parts = explode('.', $field);
+        $parentField = $parts[0];
+        
+        if (!isset($this->rules[$parentField])) {
+            return false;
+        }
+        
+        $parentRules = $this->rules[$parentField];
+        $parentRules = is_string($parentRules) ? explode('|', $parentRules) : $parentRules;
+        
+        // Check if parent is nullable
+        if (!$this->hasRule($parentRules, 'nullable')) {
+            return false;
+        }
+        
+        // Check if parent value is actually null/not present or empty array
+        $parentValue = $this->data[$parentField] ?? null;
+        return $parentValue === null || $parentValue === '' || (is_array($parentValue) && empty($parentValue));
+    }
+
+    private function validateRule(string $field, string $rule, mixed $value = null): bool
+    {
+        if ($value === null) {
+            $value = $this->data[$field] ?? null;
+        }
+        
         $ruleParts = explode(':', $rule);
         $ruleName = $ruleParts[0];
         $ruleValue = $ruleParts[1] ?? null;
+        
+        // Skip validation if field is not required and value is null/empty (except for 'required' rule itself)
+        if ($value === null && $ruleName !== 'required') {
+            return true;
+        }
 
         return match ($ruleName) {
             'required' => $this->validateRequired($value),
-            'string' => $value === null || is_string($value),
-            'integer' => $value === null || filter_var($value, FILTER_VALIDATE_INT) !== false,
-            'email' => $value === null || filter_var($value, FILTER_VALIDATE_EMAIL) !== false,
-            'min' => $value === null || $this->validateMin($value, (int)$ruleValue),
-            'max' => $value === null || $this->validateMax($value, (int)$ruleValue),
-            'in' => $value === null || $this->validateIn($value, explode(',', $ruleValue)),
-            'array' => $value === null || is_array($value),
-            'file' => $value === null || is_array($value),
-            'mimes' => $value === null || $this->validateMimes($value, explode(',', $ruleValue)),
-            'max_kb' => $value === null || $this->validateMaxKb($value, (int)$ruleValue),
+            'string' => is_string($value),
+            'integer' => filter_var($value, FILTER_VALIDATE_INT) !== false,
+            'email' => filter_var($value, FILTER_VALIDATE_EMAIL) !== false,
+            'min' => $this->validateMin($value, (int)$ruleValue),
+            'max' => $this->validateMax($value, (int)$ruleValue),
+            'in' => $this->validateIn($value, explode(',', $ruleValue)),
+            'array' => is_array($value),
+            'file' => is_array($value),
+            'mimes' => is_array($value) && $this->validateMimes($value, explode(',', $ruleValue)),
+            'max_kb' => is_array($value) && $this->validateMaxKb($value, (int)$ruleValue),
             'nullable' => true,
             'sometimes' => true,
             default => true,
@@ -116,7 +216,13 @@ final class Validator
 
     private function validateIn(mixed $value, array $allowed): bool
     {
-        return in_array($value, $allowed, true);
+        // Convert to string for comparison if both are numeric (handles "1" vs 1)
+        if (is_numeric($value)) {
+            $value = (string)$value;
+        }
+        // Convert allowed values to strings for consistent comparison
+        $allowedStrings = array_map('strval', $allowed);
+        return in_array((string)$value, $allowedStrings, true);
     }
 
     private function validateMimes(array $file, array $allowed): bool
@@ -127,7 +233,10 @@ final class Validator
 
         $finfo = finfo_open(FILEINFO_MIME_TYPE);
         $mimeType = finfo_file($finfo, $file['tmp_name']);
-        finfo_close($finfo);
+        // finfo_close() is deprecated in PHP 8.5+ - objects are freed automatically
+        if (function_exists('finfo_close') && PHP_VERSION_ID < 80500) {
+            finfo_close($finfo);
+        }
 
         $allowedMimes = ['pdf' => 'application/pdf'];
         $expectedMime = $allowedMimes[$allowed[0] ?? ''] ?? null;

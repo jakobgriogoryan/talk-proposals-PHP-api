@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Bootstrap\App;
 use App\Http\Request;
 use App\Http\Response;
+use App\Jobs\SendProposalReviewedNotificationJob;
 use App\Repositories\ReviewRepository;
 use App\Repositories\ProposalRepository;
 use App\Helpers\CacheHelper;
@@ -111,17 +112,23 @@ final class ReviewController
             CacheHelper::forgetProposalRelated($cache, $proposalId);
             CacheHelper::forgetTopRated($cache, 10);
 
-            // Broadcast event
+            // Queue notification job
+            $queue = $app->getQueue();
+            $queue->push('default', new SendProposalReviewedNotificationJob($proposalId, $review->id));
+
+            // Broadcast event (non-blocking, matches Laravel ProposalReviewed::broadcastWith)
+            // Note: Laravel uses 'proposal.{id}' but frontend listens to 'proposals.{id}' (both supported in Laravel)
             if ($broadcaster) {
-                $proposal->load('user');
-                $broadcaster->broadcast(
-                    ['private-proposals', 'private-proposal.' . $proposalId, 'private-user.' . $proposal->user_id],
+                $broadcaster->safeBroadcast(
+                    ['private-proposals', 'private-proposals.' . $proposalId, 'private-user.' . $proposal->user_id],
                     '.proposal.reviewed',
                     [
                         'proposal' => ['id' => $proposal->id, 'title' => $proposal->title],
                         'review' => ['id' => $review->id, 'rating' => $review->rating, 'reviewer' => ['id' => $user->id, 'name' => $user->name]],
                         'message' => 'New review added to proposal: ' . $proposal->title,
-                    ]
+                    ],
+                    $user->id,
+                    $proposalId
                 );
             }
 

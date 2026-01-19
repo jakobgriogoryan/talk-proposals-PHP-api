@@ -37,6 +37,11 @@ final class Session
             $this->loadFromCookie();
         }
 
+                // Auto-generate CSRF token if missing (for first request)
+        if (!isset($this->data['_token'])) {
+            $this->data['_token'] = bin2hex(random_bytes(32));
+        }
+
         $this->started = true;
     }
 

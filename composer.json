@@ -27,7 +27,11 @@
     },
     "scripts": {
         "test": "phpunit",
-        "queue:work": "php bin/queue-work"
+        "queue:work": "php bin/queue-work",
+        "db:seed": "php database/seed-all.php",
+        "db:seed:users": "php database/seed-users.php",
+        "db:seed:tags": "php database/seed-tags.php",
+        "db:seed:proposals": "@php database/seed-proposals.php 50"
     },
     "config": {
         "optimize-autoloader": true,

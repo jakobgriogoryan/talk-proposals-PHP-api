@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Bootstrap\App;
 use App\Http\Request;
 use App\Http\Response;
+use App\Jobs\SendProposalStatusChangedNotificationJob;
 use App\Repositories\ProposalRepository;
 use App\Policies\ProposalPolicy;
 use App\Helpers\CacheHelper;
@@ -108,10 +109,23 @@ final class AdminProposalController
 
             CacheHelper::forgetProposalRelated($cache, $proposalId);
 
-            // Broadcast event
+            // Queue notification job if status changed
+            if ($oldStatus !== $newStatus) {
+                $queue = $app->getQueue();
+                $queue->push('default', new SendProposalStatusChangedNotificationJob($proposalId, $oldStatus, $newStatus));
+            }
+
             if ($broadcaster && $oldStatus !== $newStatus) {
-                $broadcaster->broadcast(
-                    ['private-proposals', 'private-proposals.' . $proposalId],
+                // Broadcast to: proposals (admin/reviewer), proposals.{id} (specific), and user.{owner_id} (speaker)
+                $channels = ['private-proposals', 'private-proposals.' . $proposalId];
+                
+                // Also broadcast to the proposal owner's user channel so speakers get notified
+                if ($proposal->user_id) {
+                    $channels[] = 'private-user.' . $proposal->user_id;
+                }
+                
+                $broadcaster->safeBroadcast(
+                    $channels,
                     '.ProposalStatusChanged',
                     [
                         'proposal_id' => $proposal->id,
@@ -119,7 +133,9 @@ final class AdminProposalController
                         'old_status' => $oldStatus,
                         'proposal' => $proposal->toArray(),
                         'message' => "Proposal '{$proposal->title}' status changed from {$oldStatus} to {$newStatus}",
-                    ]
+                    ],
+                    $user->id,
+                    $proposalId
                 );
             }
 

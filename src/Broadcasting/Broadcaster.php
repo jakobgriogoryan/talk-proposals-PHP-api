@@ -11,7 +11,7 @@ use Pusher\PusherException;
 /**
  * Broadcasting service using Pusher.
  */
-final class Broadcaster
+class Broadcaster
 {
     private ?Pusher $pusher = null;
 
@@ -45,13 +45,15 @@ final class Broadcaster
     }
 
     /**
-     * Broadcast an event to channels.
+     * Broadcast an event to channels (non-blocking).
+     * Errors are logged but never thrown to prevent breaking HTTP responses.
      *
      * @param array<string> $channels
      * @param string $event
      * @param array<mixed> $data
+     * @param array<string, mixed> $context Optional context for logging (user_id, proposal_id, etc.)
      */
-    public function broadcast(array $channels, string $event, array $data): void
+    public function broadcast(array $channels, string $event, array $data, array $context = []): void
     {
         if (!$this->pusher) {
             return;
@@ -61,9 +63,58 @@ final class Broadcaster
             try {
                 $this->pusher->trigger($channel, $event, $data);
             } catch (PusherException $e) {
-                // Log error but don't fail the request
-                error_log('Broadcasting failed: ' . $e->getMessage());
+                // Build log context (never log secrets)
+                $logContext = array_filter([
+                    'channel' => $channel,
+                    'event' => $event,
+                    'error' => $e->getMessage(),
+                ] + $context, function ($key) {
+                    return !in_array($key, ['password', 'token', 'secret', 'api_key'], true);
+                }, ARRAY_FILTER_USE_KEY);
+                
+                error_log('Broadcasting failed: ' . json_encode($logContext));
             }
+        }
+    }
+
+    /**
+     * Safe broadcast wrapper with structured logging context.
+     * Convenience method for controllers to include user/proposal context.
+     * Catches all exceptions to ensure broadcasting failures never break HTTP responses.
+     *
+     * @param array<string> $channels
+     * @param string $event
+     * @param array<mixed> $payload
+     * @param int|null $userId Optional user ID for logging context
+     * @param int|null $proposalId Optional proposal ID for logging context
+     */
+    public function safeBroadcast(array $channels, string $event, array $payload, ?int $userId = null, ?int $proposalId = null): void
+    {
+        try {
+            $context = array_filter([
+                'user_id' => $userId,
+                'proposal_id' => $proposalId,
+            ], fn($value) => $value !== null);
+            
+            $this->broadcast($channels, $event, $payload, $context);
+        } catch (\Throwable $e) {
+            // Catch any exception (including RuntimeException from test doubles)
+            // Never let broadcasting errors break HTTP responses
+            try {
+                $logContext = array_filter([
+                    'channels' => $channels,
+                    'event' => $event,
+                    'user_id' => $userId,
+                    'proposal_id' => $proposalId,
+                    'error' => $e->getMessage(),
+                ], fn($key, $value) => !in_array($key, ['password', 'token', 'secret', 'api_key'], true) && $value !== null, ARRAY_FILTER_USE_BOTH);
+                
+                error_log('Broadcasting failed (safeBroadcast): ' . json_encode($logContext));
+            } catch (\Throwable $logError) {
+                // Even if error_log() fails, never propagate the exception
+                // This ensures broadcasting failures never break HTTP responses
+            }
+            // Silently swallow the broadcasting exception - HTTP response must succeed
         }
     }
 
@@ -81,9 +132,15 @@ final class Broadcaster
         }
 
         try {
-            $auth = $this->pusher->authorizeChannel($channelName, $socketId);
-            return $auth;
+            // Pusher SDK's authorizeChannel returns a string (auth signature)
+            // But Laravel Echo expects an array with 'auth' key
+            $authString = $this->pusher->authorizeChannel($channelName, $socketId);
+            
+            // For private channels, return auth as string
+            // For presence channels (if used later), return array with auth and channel_data
+            return ['auth' => $authString];
         } catch (PusherException $e) {
+            error_log('Pusher authorization failed: ' . $e->getMessage());
             return ['status' => 403];
         }
     }

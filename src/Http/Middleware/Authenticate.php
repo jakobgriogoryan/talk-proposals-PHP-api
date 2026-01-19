@@ -18,14 +18,14 @@ final class Authenticate implements Middleware
         
         $userId = $session->get('user_id');
         if (!$userId) {
-            return Response::error('Unauthorized', 401);
+            return Response::error('Unauthenticated', 401);
         }
 
         $userRepo = new \App\Repositories\UserRepository($app->getDatabase());
         $user = $userRepo->findById((int)$userId);
         
         if (!$user) {
-            return Response::error('Unauthorized', 401);
+            return Response::error('Unauthenticated', 401);
         }
 
         $request->setUser($user);

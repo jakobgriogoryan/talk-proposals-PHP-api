@@ -20,6 +20,22 @@ final class StartSession implements Middleware
         $response = $next($request);
         $session->save();
 
+                // Set XSRF-TOKEN cookie for frontend access (if token exists)
+        $token = $session->get('_token');
+        if ($token) {
+            $config = $app->getConfig();
+            $cookieName = 'XSRF-TOKEN';
+            $cookieValue = urlencode($token);
+            setcookie($cookieName, $cookieValue, [
+                'expires' => time() + ($config->get('session.lifetime', 120) * 60),
+                'path' => '/',
+                'domain' => $config->get('session.domain'),
+                'secure' => $config->get('session.secure', false),
+                'httponly' => false, // JS needs to read it
+                'samesite' => $config->get('session.same_site', 'lax'),
+            ]);
+        }
+
         return $response;
     }
 }

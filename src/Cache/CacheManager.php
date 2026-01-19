@@ -22,6 +22,8 @@ final class CacheManager
         
         if ($this->driverType === 'redis') {
             $this->initRedis($config);
+        } elseif ($this->driverType === 'array') {
+            $this->driver = []; // In-memory array storage
         } else {
             $this->initFile($config);
         }
@@ -64,19 +66,39 @@ final class CacheManager
             $value = $this->driver->get($key);
             return $value !== false ? unserialize($value) : $default;
         }
+        
+        if ($this->driverType === 'array') {
+            if (!isset($this->driver[$key])) {
+                return $default;
+            }
+            $data = $this->driver[$key];
+            if (!isset($data['expires']) || $data['expires'] < time()) {
+                unset($this->driver[$key]);
+                return $default;
+            }
+            return $data['value'];
+        }
 
         $file = $this->getCacheFile($key);
         if (!file_exists($file)) {
             return $default;
         }
 
-        $data = json_decode(file_get_contents($file), true);
-        if ($data === null || $data['expires'] < time()) {
+        $content = file_get_contents($file);
+        $data = json_decode($content, true);
+        if ($data === null || !isset($data['expires']) || $data['expires'] < time()) {
             @unlink($file);
             return $default;
         }
 
-        return unserialize($data['value']);
+        // Handle both base64-encoded and raw serialized data (for backward compatibility)
+        $serialized = $data['value'] ?? '';
+        if (isset($data['base64']) && $data['base64']) {
+            $serialized = base64_decode($serialized);
+        }
+        
+        $unserialized = @unserialize($serialized);
+        return $unserialized !== false ? $unserialized : $default;
     }
 
     public function put(string $key, mixed $value, int $ttl = 3600): bool
@@ -84,10 +106,21 @@ final class CacheManager
         if ($this->driverType === 'redis') {
             return $this->driver->setex($key, $ttl, serialize($value));
         }
+        
+        if ($this->driverType === 'array') {
+            $this->driver[$key] = [
+                'value' => $value,
+                'expires' => time() + $ttl,
+            ];
+            return true;
+        }
 
         $file = $this->getCacheFile($key);
+        $serialized = serialize($value);
+        // Base64 encode to avoid JSON encoding issues with binary serialized data
         $data = [
-            'value' => serialize($value),
+            'value' => base64_encode($serialized),
+            'base64' => true,
             'expires' => time() + $ttl,
         ];
         return file_put_contents($file, json_encode($data)) !== false;
@@ -110,6 +143,14 @@ final class CacheManager
         if ($this->driverType === 'redis') {
             return $this->driver->del($key) > 0;
         }
+        
+        if ($this->driverType === 'array') {
+            if (isset($this->driver[$key])) {
+                unset($this->driver[$key]);
+                return true;
+            }
+            return true;
+        }
 
         $file = $this->getCacheFile($key);
         if (file_exists($file)) {
@@ -118,9 +159,59 @@ final class CacheManager
         return true;
     }
 
+    public function flush(): void
+    {
+        if ($this->driverType === 'redis') {
+            $this->driver->flushDB();
+            return;
+        }
+        
+        if ($this->driverType === 'array') {
+            $this->driver = [];
+            return;
+        }
+
+        if ($this->driverType === 'file') {
+            $cacheDir = $this->driver;
+            if (is_dir($cacheDir)) {
+                $this->deleteDirectory($cacheDir);
+                mkdir($cacheDir, 0755, true);
+            }
+            return;
+        }
+    }
+
+    private function deleteDirectory(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+
+        $files = array_diff(scandir($dir), ['.', '..']);
+        foreach ($files as $file) {
+            $path = $dir . '/' . $file;
+            if (is_dir($path)) {
+                $this->deleteDirectory($path);
+            } else {
+                @unlink($path);
+            }
+        }
+        @rmdir($dir);
+    }
+
     private function getCacheFile(string $key): string
     {
         $hash = md5($key);
-        return $this->driver . '/' . substr($hash, 0, 2) . '/' . substr($hash, 2, 2) . '/' . $hash . '.json';
+        $cacheDir = dirname(__DIR__, 2) . '/storage/framework/cache';
+        $subDir1 = substr($hash, 0, 2);
+        $subDir2 = substr($hash, 2, 2);
+        $dirPath = $cacheDir . '/' . $subDir1 . '/' . $subDir2;
+        
+        // Ensure directory exists
+        if (!is_dir($dirPath)) {
+            mkdir($dirPath, 0755, true);
+        }
+        
+        return $dirPath . '/' . $hash . '.json';
     }
 }

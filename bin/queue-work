@@ -1,0 +1,85 @@
+#!/usr/bin/env php
+<?php
+
+/**
+ * Queue worker script to process queued jobs.
+ * 
+ * Usage: php bin/queue-work [--queue=default] [--max-jobs=100] [--timeout=60] [--sleep=3]
+ */
+
+require __DIR__ . '/../vendor/autoload.php';
+
+use App\Bootstrap\App;
+use App\Queue\QueueManager;
+
+// Parse command line arguments
+$options = [
+    'queue' => 'default',
+    'max-jobs' => 100,
+    'timeout' => 60,
+    'sleep' => 3,
+];
+
+foreach ($argv as $arg) {
+    if (strpos($arg, '--queue=') === 0) {
+        $options['queue'] = substr($arg, 8);
+    } elseif (strpos($arg, '--max-jobs=') === 0) {
+        $options['max-jobs'] = (int)substr($arg, 11);
+    } elseif (strpos($arg, '--timeout=') === 0) {
+        $options['timeout'] = (int)substr($arg, 10);
+    } elseif (strpos($arg, '--sleep=') === 0) {
+        $options['sleep'] = (int)substr($arg, 8);
+    }
+}
+
+$app = App::getInstance();
+$queue = $app->getQueue();
+
+$startTime = time();
+$jobsProcessed = 0;
+$maxJobs = $options['max-jobs'];
+$timeout = $options['timeout'];
+$queueName = $options['queue'];
+$sleep = $options['sleep'];
+
+echo "Queue worker started\n";
+echo "Queue: {$queueName}\n";
+echo "Max jobs: {$maxJobs}\n";
+echo "Timeout: {$timeout} seconds\n";
+echo "Sleep: {$sleep} seconds\n";
+echo str_repeat('-', 50) . "\n";
+
+while (true) {
+    // Check timeout
+    if (time() - $startTime > $timeout) {
+        echo "Timeout reached, exiting...\n";
+        break;
+    }
+
+    // Check max jobs
+    if ($jobsProcessed >= $maxJobs) {
+        echo "Max jobs ({$maxJobs}) reached, exiting...\n";
+        break;
+    }
+
+    try {
+        $job = $queue->process($queueName);
+        
+        if ($job === null) {
+            // No jobs available, sleep
+            sleep($sleep);
+            continue;
+        }
+
+        $jobsProcessed++;
+        echo "[" . date('Y-m-d H:i:s') . "] Processed job #{$jobsProcessed}\n";
+    } catch (\Throwable $e) {
+        echo "[" . date('Y-m-d H:i:s') . "] Error processing job: " . $e->getMessage() . "\n";
+        error_log('Queue worker error: ' . $e->getMessage());
+        sleep($sleep);
+    }
+}
+
+echo str_repeat('-', 50) . "\n";
+echo "Queue worker stopped\n";
+echo "Jobs processed: {$jobsProcessed}\n";

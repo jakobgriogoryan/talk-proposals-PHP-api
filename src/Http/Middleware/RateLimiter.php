@@ -27,7 +27,7 @@ final class RateLimiter implements Middleware
         $cache = $app->getCache();
 
         $key = $this->getKey($request);
-        $limit = $this->getLimit($config);
+        $limit = $this->getLimitForRequest($request, $config);
         $decayMinutes = $this->getDecayMinutes($config);
 
         $attempts = (int)($cache->get($key, 0));
@@ -67,9 +67,19 @@ final class RateLimiter implements Middleware
         return match ($this->limiter) {
             'auth' => $config->get('rate_limit.auth_attempts', 5),
             'proposals' => $config->get('rate_limit.proposals_per_hour', 10),
-            'uploads' => $config->get('rate_limit.uploads_per_hour_user', 20),
+            'uploads' => $config->get('rate_limit.uploads_per_hour_user', 20), // Will be overridden in getKey() logic
             default => 60,
         };
+    }
+
+    private function getLimitForRequest(Request $request, Config $config): int
+    {
+        if ($this->limiter === 'uploads') {
+            return $request->user()
+                ? $config->get('rate_limit.uploads_per_hour_user', 20)
+                : $config->get('rate_limit.uploads_per_hour_ip', 5);
+        }
+        return $this->getLimit($config);
     }
 
     private function getDecayMinutes(Config $config): int

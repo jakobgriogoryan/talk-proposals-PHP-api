@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Bootstrap\App;
+use App\Broadcasting\BroadcastAuthorizer;
 use App\Http\Request;
 use App\Http\Response;
-use App\Repositories\ProposalRepository;
 
 final class BroadcastingController
 {
@@ -16,8 +16,10 @@ final class BroadcastingController
         $app = App::getInstance();
         $broadcaster = $app->getBroadcaster();
 
+        // Return 403 instead of 503 when broadcasting is not configured
+        // This prevents error notifications - broadcasting is optional
         if (!$broadcaster) {
-            return Response::error('Broadcasting not configured', 503);
+            return Response::error('Broadcasting not configured', 403);
         }
 
         $data = $request->all();
@@ -33,8 +35,9 @@ final class BroadcastingController
             return Response::error('Unauthorized', 401);
         }
 
-        // Authorize channels based on channel name pattern
-        $authorized = $this->authorizeChannel($channelName, $user, $app);
+        // Authorize channels using extracted authorizer
+        $authorizer = new BroadcastAuthorizer($app->getDatabase());
+        $authorized = $authorizer->authorize($user, $channelName);
 
         if (!$authorized) {
             return Response::error('Forbidden', 403);
@@ -43,37 +46,5 @@ final class BroadcastingController
         $auth = $broadcaster->authorize($socketId, $channelName);
 
         return Response::json($auth, 200);
-    }
-
-    private function authorizeChannel(string $channelName, $user, $app): bool
-    {
-        // Remove 'private-' prefix for pattern matching (Echo sends with prefix)
-        $cleanName = str_starts_with($channelName, 'private-') ? substr($channelName, 8) : $channelName;
-
-        // Handle proposals channel (all authenticated users)
-        if ($cleanName === 'proposals') {
-            return true;
-        }
-
-        // Handle proposal.{id} or proposals.{id}
-        if (preg_match('/^(?:proposal|proposals)\.(\d+)$/', $cleanName, $matches)) {
-            $proposalId = (int)$matches[1];
-            $proposalRepo = new ProposalRepository($app->getDatabase());
-            $proposal = $proposalRepo->findById($proposalId);
-            
-            if (!$proposal) {
-                return false;
-            }
-
-            return $user->isAdmin() || $user->isReviewer() || $proposal->user_id === $user->id;
-        }
-
-        // Handle user.{id}
-        if (preg_match('/^user\.(\d+)$/', $cleanName, $matches)) {
-            $userId = (int)$matches[1];
-            return $user->id === $userId;
-        }
-
-        return false;
     }
 }

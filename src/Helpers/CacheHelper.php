@@ -58,11 +58,16 @@ final class CacheHelper
 
     public static function forgetTags(CacheManager $cache, ?string $search = null): void
     {
+        // Always clear the main tags cache (no search)
+        $cache->forget(self::tagsKey());
+        
+        // Also clear the specific search cache if provided
         if ($search !== null) {
             $cache->forget(self::tagsKey($search));
-        } else {
-            $cache->forget(self::tagsKey());
         }
+        
+        // Note: We can't easily clear all search variants, but clearing the main cache
+        // is sufficient since most requests use the default (no search)
     }
 
     public static function forgetTopRated(CacheManager $cache, int $limit = 10): void

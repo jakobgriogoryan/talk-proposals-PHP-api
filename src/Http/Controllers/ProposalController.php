@@ -140,6 +140,15 @@ final class ProposalController
         }
 
         $data = $request->all();
+        
+        // Normalize tags: ensure it's either not present or an array
+        // FormData might send tags[] as empty string or in unexpected format
+        if (isset($data['tags']) && !is_array($data['tags'])) {
+            unset($data['tags']);
+        }
+        if (isset($data['tags']) && empty($data['tags'])) {
+            unset($data['tags']);
+        }
 
         $validator = Validator::make($data, [
             'title' => 'required|string|max:255',
@@ -175,10 +184,18 @@ final class ProposalController
 
             CacheHelper::forgetProposalRelated($cache, $proposal->id);
             CacheHelper::forgetUserRelated($cache, $user->id);
+            // Invalidate tags cache if tags were created/updated
+            if (isset($data['tags']) && is_array($data['tags']) && count($data['tags']) > 0) {
+                CacheHelper::forgetTags($cache);
+            }
 
-            // Broadcast event
+            // Queue notification job
+            $queue = $app->getQueue();
+            $queue->push('default', new \App\Jobs\SendProposalSubmittedNotificationJob($proposal->id));
+
+            // Broadcast event (non-blocking, matches Laravel ProposalSubmitted::broadcastWith)
             if ($broadcaster) {
-                $broadcaster->broadcast(
+                $broadcaster->safeBroadcast(
                     ['private-proposals', 'private-user.' . $user->id],
                     '.proposal.submitted',
                     [
@@ -189,7 +206,9 @@ final class ProposalController
                             'user' => ['id' => $user->id, 'name' => $user->name],
                         ],
                         'message' => 'New proposal submitted: ' . $proposal->title,
-                    ]
+                    ],
+                    $user->id,
+                    $proposal->id
                 );
             }
 
@@ -268,6 +287,7 @@ final class ProposalController
             $db->commit();
 
             CacheHelper::forgetProposalRelated($cache, $proposalId);
+            // Invalidate tags cache if tags were updated
             if (isset($data['tags'])) {
                 CacheHelper::forgetTags($cache);
             }
